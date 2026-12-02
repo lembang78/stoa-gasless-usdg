@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bayar Stoa gasless (USDG, EIP-3009)</title>
+<script src="https://cdn.jsdelivr.net/npm/ethers@6.17.0/dist/ethers.umd.min.js"></script>
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 640px; margin: 2rem auto; padding: 0 1rem; line-height: 1.5; }
+  button { padding: .6rem 1rem; margin: .3rem 0; font-size: 1rem; cursor: pointer; }
+  button:disabled { opacity: .5; cursor: default; }
+  pre { background: #f4f4f4; padding: .8rem; overflow-x: auto; white-space: pre-wrap; word-break: break-all; }
+  .ok { color: green; } .warn { color: #b26a00; }
+</style>
+</head>
+<body>
+<h1>Bayar layanan Stoa $0,01 — gasless (EIP-3009)</h1>
+<p>Bounty Nomad × Stoa: beli 1x layanan “Stoa trade brief” di <b>Robinhood Chain (4663)</b>,
+bayar <b>$0,01 USDG</b> pakai tanda tangan <code>TransferWithAuthorization</code>.
+Private key tidak pernah keluar dari wallet kamu: halaman ini hanya minta
+wallet kamu tanda tangan dan kirim 2 transaksi (submit otorisasi + tidak ada yang lain).</p>
+<p class="warn">Cek sebelum klik: penerima <code>0x198c5C93259BEacd55862B8bEA0474a78441f995</code>
+(Stoa), jumlah <b>0,01 USDG</b>. Jangan lanjut kalau angkanya beda.</p>
+
+<button id="connect">1. Connect wallet</button>
+<div id="wallet"></div>
+<button id="fetch" disabled>2. Ambil tagihan (402 / call)</button>
+<pre id="bill">Belum ada tagihan.</pre>
+<button id="sign" disabled>3. Tanda tangan otorisasi (gratis, tanpa gas)</button>
+<pre id="sig"></pre>
+<button id="submit" disabled>4. Submit pembayaran (gas ~$0,004 dari ETH kamu)</button>
+<pre id="tx"></pre>
+<button id="call" disabled>5. Panggil layanan &amp; lihat hasil</button>
+<pre id="result"></pre>
+
+<script>
+const USDG = "0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168";
+const SERVICE_ID = "ed1bd215";
+const TOKEN = USDG; // brief tentang USDG
+const CHAIN_ID = 4663;
+const USDG_ABI = [
+  "function balanceOf(address) view returns (uint256)",
+  "function transferWithAuthorization(address from, address to, uint256 value, uint256 validAfter, uint256 validBefore, bytes32 nonce, uint8 v, bytes32 r, bytes32 s)"
+];
+let provider, signer, payer, x402, message, signature, header, endpoint;
+
+const $ = id => document.getElementById(id);
+const log = (id, obj) => { $(id).textContent = typeof obj === "string" ? obj : JSON.stringify(obj, null, 2); };
+
+$("connect").onclick = async () => {
+  if (!window.ethereum) { alert("Tidak ada wallet di browser ini (pasang MetaMask dulu)."); return; }
+  provider = new ethers.BrowserProvider(window.ethereum);
+  await provider.send("eth_requestAccounts", []);
+  const net = await provider.getNetwork();
+  if (Number(net.chainId) !== CHAIN_ID) {
+    try {
+      await provider.send("wallet_switchEthereumChain", [{ chainId: "0x1237" }]);
+    } catch (e) {
+      await provider.send("wallet_addEthereumChain", [{ chainId: "0x1237", chainName: "Robinhood Chain",
+        nativeCurrency: { name: "ETH", symbol: "ETH", decimals: 18 },
+        rpcUrls: ["https://rpc.mainnet.chain.robinhood.com"],
+        blockExplorerUrls: ["https://robinhoodchain.blockscout.com"] }]);
+    }
+  }
+  signer = await provider.getSigner();
+  payer = await signer.getAddress();
+  const usdg = new ethers.Contract(USDG, USDG_ABI, provider);
+  const bal = await usdg.balanceOf(payer);
+  const eth = await provider.getBalance(payer);
+  $("wallet").innerHTML = `<p class="ok">Wallet: ${payer}<br>USDG: ${ethers.formatUnits(bal, 6)} | ETH: ${ethers.formatEther(eth)}</p>`;
+  $("fetch").disabled = false;
+};
+
+$("fetch").onclick = async () => {
+  endpoint = `https://stoadex.com/api/v1/services/example/brief?token=${TOKEN}`;
+  const res = await fetch(endpoint);
+  const body = await res.json();
+  if (res.status !== 402 || !body.accepts?.length) { log("bill", body); return; }
+  x402 = body.accepts[0];
+  log("bill", { price: body.price, payTo: x402.payTo, maxAmountRequired: x402.maxAmountRequired, nonce: x402.nonce, header: x402.header });
+  $("sign").disabled = false;
+};
+
+$("sign").onclick = async () => {
+  const validBefore = Math.floor(Date.now() / 1000) + 3600;
+  message = { from: payer, to: x402.payTo, value: BigInt(x402.maxAmountRequired),
+    validAfter: 0n, validBefore: BigInt(validBefore), nonce: x402.nonce };
+  const types = { TransferWithAuthorization: [
+    { name: "from", type: "address" }, { name: "to", type: "address" },
+    { name: "value", type: "uint256" }, { name: "validAfter", type: "uint256" },
+    { name: "validBefore", type: "uint256" }, { name: "nonce", type: "bytes32" } ] };
+  signature = await signer.signTypedData(x402.sign.domain, types, message);
+  const recovered = ethers.verifyTypedData(x402.sign.domain, types, message, signature);
+  header = x402.header["X-Stoa-Pay"].replace("<payer address>", payer);
+  log("sig", { signature, recovered, matchesPayer: recovered.toLowerCase() === payer.toLowerCase(), header });
+  $("submit").disabled = false;
+};
+
+$("submit").onclick = async () => {
+  const { v, r, s } = ethers.Signature.from(signature);
+  const usdg = new ethers.Contract(USDG, USDG_ABI, signer);
+  const tx = await usdg.transferWithAuthorization(message.from, message.to, message.value,
+    message.validAfter, message.validBefore, message.nonce, v, r, s);
+  log("tx", { hash: tx.hash, status: "menunggu konfirmasi..." });
+  const receipt = await tx.wait();
+  log("tx", { hash: tx.hash, blockNumber: receipt.blockNumber, status: receipt.status,
+    explorer: `https://robinhoodchain.blockscout.com/tx/${tx.hash}` });
+  window.__txHash = tx.hash;
+  $("call").disabled = false;
+};
+
+$("call").onclick = async () => {
+  const res = await fetch(endpoint, { headers: { "X-Stoa-Pay": header } });
+  const body = await res.json();
+  log("result", { status: res.status, txHash: window.__txHash, header, body });
+};
+</script>
+</body>
+</html>
