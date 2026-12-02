@@ -18,7 +18,9 @@
 <p>Bounty Nomad × Stoa: beli 1x layanan “Stoa trade brief” di <b>Robinhood Chain (4663)</b>,
 bayar <b>$0,01 USDG</b> pakai tanda tangan <code>TransferWithAuthorization</code>.
 Private key tidak pernah keluar dari wallet kamu: halaman ini hanya minta
-wallet kamu tanda tangan dan kirim 2 transaksi (submit otorisasi + tidak ada yang lain).</p>
+wallet kamu tanda tangan otorisasi (gratis, tanpa gas). Transaksinya dikirim
+oleh relayer (wallet lain), BUKAN oleh wallet kamu — itu syarat Nomad supaya
+dihitung gasless.</p>
 <p class="warn">Cek sebelum klik: penerima <code>0x198c5C93259BEacd55862B8bEA0474a78441f995</code>
 (Stoa), jumlah <b>0,01 USDG</b>. Jangan lanjut kalau angkanya beda.</p>
 
@@ -28,10 +30,10 @@ wallet kamu tanda tangan dan kirim 2 transaksi (submit otorisasi + tidak ada yan
 <pre id="bill">Belum ada tagihan.</pre>
 <button id="sign" disabled>3. Tanda tangan otorisasi (gratis, tanpa gas)</button>
 <pre id="sig"></pre>
-<button id="submit" disabled>4. Submit pembayaran (gas ~$0,004 dari ETH kamu)</button>
-<pre id="tx"></pre>
-<button id="call" disabled>5. Panggil layanan &amp; lihat hasil</button>
-<pre id="result"></pre>
+<button id="submit" disabled>4. Copy otorisasi — kirim ke Muse (relayer yang submit)</button>
+<pre id="tx">Otorisasi akan muncul di sini. Copy lalu kirim ke Muse, JANGAN submit dari wallet sendiri.</pre>
+<button id="copyAuth" disabled>Copy otorisasi (JSON)</button>
+<p id="callnote">5. Setelah Muse submit transaksi dan panggil layanan, hasilnya akan dikirim ke kamu.</p>
 
 <script>
 const USDG = "0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168";
@@ -97,22 +99,20 @@ $("sign").onclick = async () => {
 };
 
 $("submit").onclick = async () => {
+  // JANGAN kirim dari wallet sendiri: Nomad menolak kalau pengirim tx == payer.
+  // Relayer (wallet lain) yang akan mengirim transferWithAuthorization ini.
   const { v, r, s } = ethers.Signature.from(signature);
-  const usdg = new ethers.Contract(USDG, USDG_ABI, signer);
-  const tx = await usdg.transferWithAuthorization(message.from, message.to, message.value,
-    message.validAfter, message.validBefore, message.nonce, v, r, s);
-  log("tx", { hash: tx.hash, status: "menunggu konfirmasi..." });
-  const receipt = await tx.wait();
-  log("tx", { hash: tx.hash, blockNumber: receipt.blockNumber, status: receipt.status,
-    explorer: `https://robinhoodchain.blockscout.com/tx/${tx.hash}` });
-  window.__txHash = tx.hash;
-  $("call").disabled = false;
+  const auth = { from: message.from, to: message.to, value: message.value.toString(),
+    validAfter: message.validAfter.toString(), validBefore: message.validBefore.toString(),
+    nonce: message.nonce, v, r, s, domain: x402.sign.domain, header, endpoint };
+  window.__auth = auth;
+  log("tx", auth);
+  $("copyAuth").disabled = false;
 };
 
-$("call").onclick = async () => {
-  const res = await fetch(endpoint, { headers: { "X-Stoa-Pay": header } });
-  const body = await res.json();
-  log("result", { status: res.status, txHash: window.__txHash, header, body });
+$("copyAuth").onclick = async () => {
+  await navigator.clipboard.writeText(JSON.stringify(window.__auth));
+  $("callnote").textContent = "Otorisasi sudah di-copy. Kirim ke Muse sekarang (berlaku 1 jam). Muse yang submit + panggil layanan.";
 };
 </script>
 </body>
