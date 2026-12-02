@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tanda tangan link wallet Nomad</title>
+<script src="https://cdn.jsdelivr.net/npm/ethers@6.17.0/dist/ethers.umd.min.js"></script>
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 640px; margin: 2rem auto; padding: 0 1rem; line-height: 1.5; }
+  button { padding: .8rem 1.2rem; margin: .4rem 0; font-size: 1.1rem; cursor: pointer; width: 100%; }
+  button:disabled { opacity: .5; cursor: default; }
+  pre { background: #f4f4f4; padding: .8rem; overflow-x: auto; white-space: pre-wrap; word-break: break-all; }
+  .ok { color: green; }
+</style>
+</head>
+<body>
+<h1>Tanda tangan link wallet Nomad</h1>
+<p>Halaman ini cuma buat 1 hal: tanda tangan pesan Nomad pakai wallet kamu, supaya
+Nomad yakin wallet itu punya kamu. Tidak ada transaksi, tidak ada gas, tidak ada
+uang yang bergerak. Private key tidak pernah keluar dari wallet.</p>
+<p><b>Pesan yang ditanda tangan:</b></p>
+<pre id="msg">Nomad: link agent wallet 0x21a2f80c49b736a9f6005487e7031d332f0a6366 to Nomad account 0x88f91cdac6034dda395ababc2050752bea3e17c3</pre>
+
+<button id="connect">1. Connect wallet (Rabby / MetaMask)</button>
+<div id="wallet"></div>
+<button id="sign" disabled>2. Tanda tangan pesan ini</button>
+<pre id="sig">Signature akan muncul di sini.</pre>
+<button id="copy" disabled>3. Copy signature</button>
+<p class="ok" id="done"></p>
+
+<script>
+const MESSAGE = document.getElementById("msg").textContent.trim();
+let provider, signer, address, signature;
+const $ = id => document.getElementById(id);
+
+$("connect").onclick = async () => {
+  if (!window.ethereum) { alert("Tidak ada wallet di browser ini. Buka halaman ini di Chrome yang ada Rabby / MetaMask."); return; }
+  provider = new ethers.BrowserProvider(window.ethereum);
+  await provider.send("eth_requestAccounts", []);
+  signer = await provider.getSigner();
+  address = await signer.getAddress();
+  $("wallet").innerHTML = `<p class="ok">Wallet: ${address}</p>`;
+  $("sign").disabled = false;
+};
+
+$("sign").onclick = async () => {
+  signature = await signer.signMessage(MESSAGE);
+  const recovered = ethers.verifyMessage(MESSAGE, signature);
+  $("sig").textContent = signature + "\n\nRecovered: " + recovered + "\nCocok dengan wallet: " + (recovered.toLowerCase() === address.toLowerCase());
+  $("copy").disabled = false;
+};
+
+$("copy").onclick = async () => {
+  await navigator.clipboard.writeText(signature);
+  $("done").textContent = "Signature sudah di-copy. Tempel ke kolom Signature di Nomad, lalu klik Link wallet.";
+};
+</script>
+</body>
+</html>
